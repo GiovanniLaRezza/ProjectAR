@@ -3,6 +3,7 @@
 % (quadprog, fmincon, linprog). Produces all static weights of Exercises 1-3, the E4 dynamic weights,
 % diagnostics/performance tables and CSV exports. Python reference weights are compared at the end.
 clear; clc;
+addpath('Ex3');
 D = load_exam_data('.');  N = D.N;  S = D.Sigma;  mu = D.mu;  A = D.assets;
 EQ=D.EQ; GB=D.GB; CR=D.CR; RA=D.RA;
 W = struct();                                           % portfolio library
@@ -36,24 +37,50 @@ C2 = build_constraints(0.25, spec2);
 W.E2_BL_BASE     = solve_maxsharpe(muB, SpB, C2);
 W.E2_BL_HIGHCONF = solve_maxsharpe(muH, SpH, C2);
 
-%% ---------------- Exercise 3 (PCA) ----------------
-spec3 = [mk_spec(EQ,0.35,0.60), mk_spec(CR,[],0.30), mk_spec(RA,0.10,[])];
-C3 = build_constraints(0.225, spec3);
-W.E3_GMV     = solve_gmv(S, C3);
-W.E3_MDP     = solve_maxsharpe(sqrt(diag(S)), S, C3);               % MDP = max of w'sigma / sqrt(w'Sw)
-W.E3_ERC     = solve_erc(S, C3, 30, 1);
-W.E3_PCA_MDP = solve_pca_mdp(S, C3, 0.45, 60, 1);
+%% ---------------- Exercise 3 (PCA-Aware Diversification) ----------------
+% Common mandate: fully invested, long-only, max weight 22.5%, EQ 35-60%, CR <= 30%, RA >= 10%
+spec3 = [mk_spec(EQ, 0.35, 0.60), mk_spec(CR, [], 0.30), mk_spec(RA, 0.10, [])];
+C3    = build_constraints(0.225, spec3);
 
-%% ---------------- Performance / diagnostics tables ----------------
-ids = fieldnames(W);  rows = {};
+% 3a: Baseline portfolios (GMV, MDP, constrained ERC) and PCA structure
+W.E3_GMV = solve_gmv(S, C3);
+W.E3_MDP = solve_maxsharpe(sqrt(diag(S)), S, C3);
+W.E3_ERC = solve_erc(S, C3, 30, 1);
+
+W3_base = struct('E3_GMV', W.E3_GMV, 'E3_MDP', W.E3_MDP, 'E3_ERC', W.E3_ERC);
+
+% 3b: PCA-aware MDP with PC1 variance-share cap q1(w) <= 45%
+W.E3_PCA_MDP = solve_pca_mdp(S, C3, 0.45, 60, 1);
+plot_portfolio_weights(W.E3_PCA_MDP, D, 'E3_PCA_MDP Portfolio Allocation', 0.225);
+
+% 3c: Full Exercise 3 PCA comparison (MDP vs PCA-aware MDP vs ERC)
+W3_comp = struct('E3_MDP', W.E3_MDP, 'E3_ERC', W.E3_ERC, 'E3_GMW', W.E3_GMV);
+pca_res_3c = principal_component_analysis_study(S, W3_comp);
+
+plot_portfolio_weights(W, D, 'Comparison Portfolio Allocation', 0.225);
+
+%% ---------------- Performance & Diagnostics Summary Table ----------------
+ids  = fieldnames(W);
+rows = cell(numel(ids), 21);
+
 for i = 1:numel(ids)
-    w = W.(ids{i});  d = port_diag(w,mu,S,D);
-    me = perf_metrics(D.Rest*w);  mv = perf_metrics(D.Reva*w);
-    rows(end+1,:) = {ids{i}, d.ExpRet, d.Vol, d.MaxW, d.HHI, d.Neff, d.DR, d.Eq, d.GB, d.Cr, d.RA, d.q1, d.q3, ...
-        me.CAGR, me.Sharpe, me.MaxDD, mv.CAGR, mv.Vol, mv.Sharpe, mv.MaxDD, mv.Calmar}; %#ok<SAGROW>
+    w  = W.(ids{i});
+    d  = portfolio_diagnostics(w, mu, S, D);
+    me = perf_metrics(D.Rest * w);   % Estimation-period performance
+    mv = perf_metrics(D.Reva * w);   % Evaluation-period performance
+    
+    rows(i, :) = {ids{i}, d.ExpRet, d.Vol, d.MaxW, d.HHI, d.Neff, d.DR, ...
+                  d.Eq, d.GB, d.Cr, d.RA, d.q1, d.q3, ...
+                  me.CAGR, me.Sharpe, me.MaxDD, ...
+                  mv.CAGR, mv.Vol, mv.Sharpe, mv.MaxDD, mv.Calmar};
 end
-Tdiag = cell2table(rows,'VariableNames',{'ID','ExpRet','Vol','MaxW','HHI','Neff','DR','Eq','GB','Cr','RA','q1','q3', ...
-    'E_CAGR','E_Sharpe','E_MaxDD','V_CAGR','V_Vol','V_Sharpe','V_MaxDD','V_Calmar'});
+
+var_names = {'ID', 'ExpRet', 'Vol', 'MaxW', 'HHI', 'Neff', 'DR', ...
+             'Eq', 'GB', 'Cr', 'RA', 'q1', 'q3', ...
+             'E_CAGR', 'E_Sharpe', 'E_MaxDD', ...
+             'V_CAGR', 'V_Vol', 'V_Sharpe', 'V_MaxDD', 'V_Calmar'};
+
+Tdiag = cell2table(rows, 'VariableNames', var_names);
 disp(Tdiag);
 
 %% ---------------- Exercise 4 (dynamic strategy, frozen rules in strategy_weights.m) ----------------
